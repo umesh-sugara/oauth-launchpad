@@ -1,6 +1,6 @@
 # OAuth Launchpad
 
-**Live:** https://oauth-launchpad-umesh.vercel.app
+**Live:** https://oauth-launchpad-chi.vercel.app
 
 Find out what it takes to register an OAuth app with a provider and get it approved, **for what your agent actually needs to do**.
 
