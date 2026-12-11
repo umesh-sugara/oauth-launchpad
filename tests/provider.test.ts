@@ -1,5 +1,33 @@
-import { describe, expect, it } from "vitest";
-import { geminiGuideSchema, geminiModels, geminiSources, isGroundingRedirect, pickProvider } from "../lib/agent";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { geminiGuideSchema, geminiModels, geminiSources, resolveUrlMeta, isGroundingRedirect, pickProvider } from "../lib/agent";
+
+describe("resolveUrlMeta", () => {
+  const R = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc";
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("replaces grounding redirects with the page they point to and leaves other URLs alone", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 302, headers: { location: "https://developers.notion.com/docs/authorization" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await resolveUrlMeta({
+      urlMetadata: [
+        { retrievedUrl: R, urlRetrievalStatus: "URL_RETRIEVAL_STATUS_SUCCESS" },
+        { retrievedUrl: "https://example.com/a", urlRetrievalStatus: "URL_RETRIEVAL_STATUS_SUCCESS" },
+      ],
+    });
+    expect(out?.urlMetadata?.map((m) => m.retrievedUrl)).toEqual(["https://developers.notion.com/docs/authorization", "https://example.com/a"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the redirect when it cannot be resolved", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+    const out = await resolveUrlMeta({ urlMetadata: [{ retrievedUrl: R, urlRetrievalStatus: "URL_RETRIEVAL_STATUS_SUCCESS" }] });
+    expect(out?.urlMetadata?.[0].retrievedUrl).toBe(R);
+  });
+
+  it("passes through empty metadata", async () => {
+    expect(await resolveUrlMeta(undefined)).toBeUndefined();
+  });
+});
 
 describe("geminiModels", () => {
   it("tries GEMINI_MODEL first, then the stable fallback", () => {

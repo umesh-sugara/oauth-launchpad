@@ -353,6 +353,23 @@ async function resolveGroundingUrl(uri: string, signal?: AbortSignal): Promise<s
   }
 }
 
+/**
+ * URL context reports the link it opened; when the model opened a search result that link is
+ * Google's grounding redirect. Swap each for the page it points to so sources show real URLs.
+ * An unresolvable redirect is kept as is.
+ */
+export async function resolveUrlMeta(meta: UrlContextMeta, signal?: AbortSignal): Promise<UrlContextMeta> {
+  if (!meta?.urlMetadata) return meta;
+  const urlMetadata = await Promise.all(
+    meta.urlMetadata.map(async (m) => {
+      if (!m.retrievedUrl || !isGroundingRedirect(m.retrievedUrl)) return m;
+      const real = await resolveGroundingUrl(m.retrievedUrl, signal);
+      return real ? { ...m, retrievedUrl: real } : m;
+    }),
+  );
+  return { ...meta, urlMetadata };
+}
+
 const GEMINI_READ_CAP = 8;
 
 interface GeminiCtx {
@@ -403,7 +420,7 @@ async function researchGemini(
     const g = cand?.groundingMetadata;
     for (const q of g?.webSearchQueries ?? []) emit({ type: "search", query: q });
     if (g?.webSearchQueries?.length) emit({ type: "search_result", count: g.groundingChunks?.length ?? 0 });
-    const meta = cand?.urlContextMetadata as UrlContextMeta;
+    const meta = await resolveUrlMeta(cand?.urlContextMetadata as UrlContextMeta, signal);
     metas.push(meta);
     for (const m of meta?.urlMetadata ?? []) {
       const url = m.retrievedUrl;
