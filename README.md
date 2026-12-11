@@ -1,5 +1,7 @@
 # OAuth Launchpad
 
+**Live:** https://oauth-launchpad-umesh.vercel.app
+
 Find out what it takes to register an OAuth app with a provider and get it approved, **for what your agent actually needs to do**.
 
 Approval difficulty depends on the use case. Gmail send-only is a short review; reading inboxes for the public needs an annual paid security assessment. Slack is easy for your own workspace but very different for a public Marketplace listing. So the input is not just an app name. It is **app × capabilities** (sign in, read, write, admin) **× audience** (just me, my organization, the public). Before any research, the guide checks whether Composio already has a managed OAuth app for that toolkit. If it does, you may not need your own app yet.
