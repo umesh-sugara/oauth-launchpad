@@ -1,5 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { GoogleGenAI, type Tool as GeminiTool } from "@google/genai";
+import { z } from "zod";
 import { fetchManagedList, lookupComposio } from "./composio";
 import {
   AUDIENCE_LABEL,
@@ -14,6 +16,25 @@ import {
 import { finalizeEvidence } from "./validate";
 
 export const MODEL = "claude-opus-5-5";
+/** Gemini model; a "-latest" alias so a deploy keeps working as Google rotates versions. */
+export const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-flash-latest";
+
+export type Provider = "anthropic" | "gemini";
+type Env = Record<string, string | undefined>;
+const isSet = (v?: string) => !!v && v.trim().length > 0;
+
+/**
+ * Which model provider runs live generation, decided per request from the environment:
+ * LLM_PROVIDER (anthropic | gemini) wins; otherwise whichever key is set, Anthropic first.
+ * With no key at all it stays on Anthropic, whose client then reports the missing key.
+ */
+export function pickProvider(env: Env = process.env): Provider {
+  const forced = env.LLM_PROVIDER?.trim().toLowerCase();
+  if (forced === "anthropic" || forced === "gemini") return forced;
+  if (isSet(env.ANTHROPIC_API_KEY)) return "anthropic";
+  if (isSet(env.GEMINI_API_KEY) || isSet(env.GOOGLE_API_KEY)) return "gemini";
+  return "anthropic";
+}
 
 export type AgentEvent =
   | { type: "status"; message: string }
@@ -32,17 +53,24 @@ export interface GenerateInput {
   audience: Audience;
 }
 
-const RESEARCH_SYSTEM = `You investigate what it takes for a developer to register an OAuth app with a provider and get it approved so the developer's own users can connect their accounts (for example, to an AI agent).
+const researchSystem = (toolRule: string) => `You investigate what it takes for a developer to register an OAuth app with a provider and get it approved so the developer's own users can connect their accounts (for example, to an AI agent).
 
 How to research:
 - Identify the provider's own developer documentation domain first. Prefer official docs, policy pages, app review / verification pages, and the provider's help center. Ignore third-party blogs and integration-platform pages unless the provider has no public docs, and say so if you rely on them.
 - Beware sibling products on the same domain (e.g. a provider's e-signature or hardware product) and legacy/deprecated pages. Confirm the page is about the right product and current API.
-- Search before you fetch (web_fetch can only open URLs that already appeared in the conversation). Fetch every page you will rely on.
+- ${toolRule}
 - Cover, for the developer's use case: where to register the app; redirect URI rules; scopes needed and whether any are sensitive/restricted/gated; whether review, verification, partner programs, security assessments, business verification or paid tiers apply; what works before approval (test users, caps, unverified warnings, token expiry); published review timelines; distribution limits (install caps, admin approval in customer orgs); token lifetimes/refresh.
 - When a requirement would usually live on a page you have not found (e.g. marketplace or app-review requirements), run a follow-up search for it instead of assuming it does not exist.
-- If a docs site renders with JavaScript and fetch returns little, try its help center, changelog, or GitHub docs instead.
+- If a docs site renders with JavaScript and reading it returns little, try its help center, changelog, or GitHub docs instead.
 
 Then write concise research notes: for each fact, the URL it came from and a short quote. Mark facts you could not find as "NOT FOUND". Never guess wait times or costs.`;
+
+const RESEARCH_SYSTEM = researchSystem(
+  "Search before you fetch (web_fetch can only open URLs that already appeared in the conversation). Fetch every page you will rely on.",
+);
+const RESEARCH_SYSTEM_GEMINI = researchSystem(
+  "Search first, then read every page you will rely on with the URL context tool, using its full official URL. Only cite pages you actually read.",
+);
 
 const COMPOSE_SYSTEM = `You turn research notes into a setup guide for a developer. Be concrete and brief. Lead with the decision: how hard, how long, what gates exist for THIS developer's use case and audience.
 
@@ -61,19 +89,28 @@ function useCaseText(input: GenerateInput): string {
   return `App: ${input.app}\nWhat the developer's agent needs to do: ${caps}\nWho will connect: ${AUDIENCE_LABEL[input.audience]}`;
 }
 
+interface Research {
+  notes: string;
+  sources: Source[];
+  finished: boolean;
+}
+
 /**
- * Two-stage pipeline:
- *  1. research: Claude with server-side web_search + web_fetch reads the provider's docs.
+ * Two-stage pipeline, on whichever provider pickProvider() selects:
+ *  1. research: the model searches and reads the provider's docs
+ *     (Claude: server-side web_search + web_fetch; Gemini: Google Search + URL context).
  *  2. compose: a structured-output call turns notes into the Guide schema.
- * Sources come from the pages actually fetched (assigned by code, not by the model),
+ * Sources come from the pages actually read (assigned by code, not by the model),
  * then deterministic evidence rules are applied.
  */
 export async function generateGuide(
   input: GenerateInput,
   emit: (e: AgentEvent) => void,
-  client = new Anthropic(),
+  client?: Anthropic,
   signal?: AbortSignal,
 ): Promise<Guide> {
+  const provider: Provider = client ? "anthropic" : pickProvider();
+
   emit({ type: "status", message: "Checking Composio's managed OAuth app list" });
   const list = await fetchManagedList();
   const composio = list
@@ -82,6 +119,67 @@ export async function generateGuide(
   emit({ type: "composio", managed: composio.managed, note: composio.note });
 
   emit({ type: "status", message: "Researching the provider's developer docs" });
+  let research: Research;
+  let body: GuideBody;
+  let modelLabel: string;
+  if (provider === "gemini") {
+    const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
+    if (!apiKey) throw new Error("GEMINI_API_KEY is not set.");
+    const ai = new GoogleGenAI({ apiKey });
+    modelLabel = `Gemini (${GEMINI_MODEL})`;
+    research = await researchGemini(input, emit, ai, signal);
+    body = await composeWith(research, input, composio.note, emit, (prompt) => composeGemini(ai, prompt, signal));
+  } else {
+    const anthropic = client ?? new Anthropic();
+    modelLabel = `Claude (${MODEL})`;
+    research = await researchAnthropic(input, emit, anthropic, signal);
+    body = await composeWith(research, input, composio.note, emit, (prompt) => composeAnthropic(anthropic, prompt, signal));
+  }
+
+  const { guide: checked, adjustments } = finalizeEvidence(body, research.sources, "live");
+  if (adjustments.length) emit({ type: "adjustments", items: adjustments });
+
+  const guide: Guide = {
+    ...checked,
+    slug: slugify(input.app),
+    kind: "live",
+    checked_on: new Date().toISOString().slice(0, 10),
+    use_case: { capabilities: input.capabilities, audience: input.audience },
+    composio,
+    sources: research.sources,
+    review_note: `Generated live by an AI agent (${modelLabel}) that searched and read the sources listed. Not reviewed by a person and not hands-on tested: check the source behind any claim you will act on.`,
+  };
+  emit({ type: "guide", guide });
+  return guide;
+}
+
+async function composeWith(
+  research: Research,
+  input: GenerateInput,
+  composioNote: string,
+  emit: (e: AgentEvent) => void,
+  compose: (prompt: string) => Promise<GuideBody>,
+): Promise<GuideBody> {
+  if (!research.finished) emit({ type: "status", message: "Research budget used up; writing the guide from the notes so far" });
+  if (!research.notes.trim()) throw new Error("Research produced no notes.");
+
+  emit({ type: "status", message: `Writing the guide from ${research.sources.length} pages read` });
+  const sourceList = research.sources.length
+    ? research.sources.map((s) => `[${s.id}] ${s.title} — ${s.url}`).join("\n")
+    : "(no pages could be fetched)";
+  return compose(
+    `${useCaseText(input)}\n\nComposio check (fact, do not contradict): ${composioNote}\n\nSOURCES:\n${sourceList}\n\nRESEARCH NOTES:\n${research.notes}`,
+  );
+}
+
+// ---------------------------------------------------------------- Anthropic
+
+async function researchAnthropic(
+  input: GenerateInput,
+  emit: (e: AgentEvent) => void,
+  client: Anthropic,
+  signal?: AbortSignal,
+): Promise<Research> {
   const sources: Source[] = [];
   const seen = new Map<string, number>();
   const pendingFetch = new Map<string, string>(); // tool_use id -> url
@@ -165,46 +263,201 @@ export async function generateGuide(
     }
     messages.push({ role: "assistant", content: message.content });
   }
-  if (!finished) emit({ type: "status", message: "Research budget used up; writing the guide from the notes so far" });
+  return { notes, sources, finished };
+}
 
-  if (!notes.trim()) throw new Error("Research produced no notes.");
-
-  emit({ type: "status", message: `Writing the guide from ${sources.length} pages read` });
-  const sourceList = sources.length
-    ? sources.map((s) => `[${s.id}] ${s.title} — ${s.url}`).join("\n")
-    : "(no pages could be fetched)";
-
+async function composeAnthropic(client: Anthropic, prompt: string, signal?: AbortSignal): Promise<GuideBody> {
   const composed = await client.messages.parse({
     model: MODEL,
     max_tokens: 32000,
     output_config: { effort: "medium", format: zodOutputFormat(GuideBody) },
     system: COMPOSE_SYSTEM,
-    messages: [
-      {
-        role: "user",
-        content: `${useCaseText(input)}\n\nComposio check (fact, do not contradict): ${composio.note}\n\nSOURCES:\n${sourceList}\n\nRESEARCH NOTES:\n${notes}`,
-      },
-    ],
+    messages: [{ role: "user", content: prompt }],
   }, { signal });
   if (composed.stop_reason === "refusal") throw new Error("The model declined to write this guide.");
   if (composed.stop_reason === "max_tokens") throw new Error("The guide was too long to finish; try a narrower use case.");
   const body = composed.parsed_output;
   if (!body) throw new Error("The guide did not match the expected format.");
+  return body;
+}
 
-  const { guide: checked, adjustments } = finalizeEvidence(body, sources, "live");
-  if (adjustments.length) emit({ type: "adjustments", items: adjustments });
+// ---------------------------------------------------------------- Gemini
 
-  const guide: Guide = {
-    ...checked,
-    slug: slugify(input.app),
-    kind: "live",
-    checked_on: new Date().toISOString().slice(0, 10),
-    use_case: { capabilities: input.capabilities, audience: input.audience },
-    composio,
-    sources,
-    review_note:
-      "Generated live by an AI agent that searched and read the sources listed. Not reviewed by a person and not hands-on tested: check the source behind any claim you will act on.",
+type UrlContextMeta = { urlMetadata?: { retrievedUrl?: string; urlRetrievalStatus?: string }[] } | undefined;
+
+function httpUrl(raw?: string): URL | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "http:" || u.protocol === "https:" ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gemini's equivalent of "pages actually fetched": only URLs its URL-context tool
+ * retrieved successfully become sources (ids assigned here, in order, deduped).
+ * Search-result snippets alone never become sources.
+ */
+export function geminiSources(metas: UrlContextMeta[]): { sources: Source[]; failed: string[] } {
+  const sources: Source[] = [];
+  const failed: string[] = [];
+  for (const meta of metas) {
+    for (const m of meta?.urlMetadata ?? []) {
+      const u = httpUrl(m.retrievedUrl);
+      if (!u) continue;
+      const url = m.retrievedUrl!;
+      if (!(m.urlRetrievalStatus ?? "").includes("SUCCESS")) {
+        if (!failed.includes(url)) failed.push(url);
+        continue;
+      }
+      if (sources.some((s) => s.url === url)) continue;
+      sources.push({ id: sources.length + 1, title: (u.host + u.pathname).replace(/\/$/, ""), url });
+    }
+  }
+  return { sources, failed };
+}
+
+/** True only for Google's own grounding redirect endpoint (exact host, path prefix). */
+export function isGroundingRedirect(uri: string): boolean {
+  const u = httpUrl(uri);
+  return !!u && u.protocol === "https:" && u.host === "vertexaisearch.cloud.google.com" && u.pathname.startsWith("/grounding-api-redirect/");
+}
+
+/** Google Search grounding returns redirect links; follow one hop to get the real page URL. */
+async function resolveGroundingUrl(uri: string, signal?: AbortSignal): Promise<string | null> {
+  if (!httpUrl(uri)) return null;
+  if (!isGroundingRedirect(uri)) return uri;
+  try {
+    const timeout = AbortSignal.timeout(5000);
+    const r = await fetch(uri, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const loc = r.headers.get("location");
+    return loc && httpUrl(loc) ? loc : null;
+  } catch {
+    return null;
+  }
+}
+
+const GEMINI_READ_CAP = 8;
+
+async function researchGemini(
+  input: GenerateInput,
+  emit: (e: AgentEvent) => void,
+  ai: GoogleGenAI,
+  signal?: AbortSignal,
+): Promise<Research> {
+  const metas: UrlContextMeta[] = [];
+  const announced = new Set<string>();
+
+  const run = async (prompt: string, tools: GeminiTool[]) => {
+    const r = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: { systemInstruction: RESEARCH_SYSTEM_GEMINI, tools, abortSignal: signal },
+    });
+    const cand = r.candidates?.[0];
+    if (cand?.finishReason === "SAFETY" || r.promptFeedback?.blockReason) {
+      throw new Error("The model declined this research request.");
+    }
+    const g = cand?.groundingMetadata;
+    for (const q of g?.webSearchQueries ?? []) emit({ type: "search", query: q });
+    if (g?.webSearchQueries?.length) emit({ type: "search_result", count: g.groundingChunks?.length ?? 0 });
+    const meta = cand?.urlContextMetadata as UrlContextMeta;
+    metas.push(meta);
+    for (const m of meta?.urlMetadata ?? []) {
+      const url = m.retrievedUrl;
+      if (!url || announced.has(url) || !httpUrl(url)) continue;
+      announced.add(url);
+      emit({ type: "fetch", url });
+      const ok = (m.urlRetrievalStatus ?? "").includes("SUCCESS");
+      emit({ type: "fetch_result", url, ok, ...(ok ? { title: url } : { error: m.urlRetrievalStatus }) });
+    }
+    return { text: r.text ?? "", chunks: g?.groundingChunks ?? [], finish: cand?.finishReason };
   };
-  emit({ type: "guide", guide });
-  return guide;
+
+  // Pass 1: search and read in one call.
+  const first = await run(
+    `${useCaseText(input)}\n\nInvestigate what it takes to register and get approved an OAuth app for this use case. Search for the provider's official docs, read the relevant pages, then write your research notes.`,
+    [{ googleSearch: {} }, { urlContext: {} }],
+  );
+
+  // Pass 2: read the official pages search pointed at but pass 1 did not open,
+  // so the notes rest on pages actually read rather than search snippets.
+  const read = new Set(geminiSources(metas).sources.map((s) => s.url));
+  const resolved = await Promise.all(
+    first.chunks.slice(0, 2 * GEMINI_READ_CAP).map((c) => (c.web?.uri ? resolveGroundingUrl(c.web.uri, signal) : null)),
+  );
+  const candidates: string[] = [];
+  for (const url of resolved) {
+    if (candidates.length >= GEMINI_READ_CAP) break;
+    if (url && !read.has(url) && !candidates.includes(url)) candidates.push(url);
+  }
+  let notes = first.text;
+  let finish = first.finish;
+  if (candidates.length) {
+    emit({ type: "status", message: `Reading ${candidates.length} pages found by search` });
+    const second = await run(
+      `${useCaseText(input)}\n\nYour research notes so far:\n${first.text}\n\nRead these pages with the URL context tool and return the complete, corrected research notes (each fact with the URL it came from and a short quote; NOT FOUND where a page does not say):\n${candidates.join("\n")}`,
+      [{ urlContext: {} }],
+    );
+    // A truncated second pass must not replace complete first-pass notes.
+    if (second.text.trim() && (second.finish === "STOP" || first.finish !== "STOP")) {
+      notes = second.text;
+      finish = second.finish;
+    }
+  }
+
+  return { notes, sources: geminiSources(metas).sources, finished: finish === "STOP" };
+}
+
+/** Drop keys Gemini does not need: $schema, and the ±2^53 bounds zod puts on every int(). */
+function stripForGemini(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripForGemini);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  const isInt = (node as Record<string, unknown>).type === "integer";
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "$schema") continue;
+    if (isInt && (k === "minimum" || k === "maximum") && Math.abs(v as number) >= Number.MAX_SAFE_INTEGER) continue;
+    out[k] = stripForGemini(v);
+  }
+  return out;
+}
+
+let guideJsonSchema: object | undefined;
+/** JSON schema for Gemini's structured output, generated from the same zod type (re-validated after). */
+export function geminiGuideSchema(): object {
+  guideJsonSchema ??= stripForGemini(z.toJSONSchema(GuideBody)) as object;
+  return guideJsonSchema;
+}
+
+async function composeGemini(ai: GoogleGenAI, prompt: string, signal?: AbortSignal): Promise<GuideBody> {
+  const r = await ai.models.generateContent({
+    model: GEMINI_MODEL,
+    contents: prompt,
+    config: {
+      systemInstruction: COMPOSE_SYSTEM,
+      responseMimeType: "application/json",
+      responseJsonSchema: geminiGuideSchema(),
+      maxOutputTokens: 32000,
+      abortSignal: signal,
+    },
+  });
+  const finish = r.candidates?.[0]?.finishReason;
+  if (finish === "SAFETY" || r.promptFeedback?.blockReason) throw new Error("The model declined to write this guide.");
+  if (finish === "MAX_TOKENS") throw new Error("The guide was too long to finish; try a narrower use case.");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(r.text ?? "");
+  } catch {
+    throw new Error("The guide did not match the expected format.");
+  }
+  const parsed = GuideBody.safeParse(raw);
+  if (!parsed.success) throw new Error("The guide did not match the expected format.");
+  return parsed.data;
 }

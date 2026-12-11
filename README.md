@@ -35,17 +35,19 @@ Approval difficulty depends on the use case. Gmail send-only is a short review; 
 
 ```bash
 npm install
-cp .env.example .env.local   # set ANTHROPIC_API_KEY (never commit it)
+cp .env.example .env.local   # set ANTHROPIC_API_KEY or GEMINI_API_KEY (never commit it)
 npm run dev                  # http://localhost:3000
 ```
 
 | Command | What it checks |
 |---|---|
-| `npm test` | Unit tests for the Composio list parser/lookup and the evidence validator |
+| `npm test` | Unit tests for the Composio list parser/lookup, the evidence validator, provider choice and Gemini source extraction |
 | `npm run typecheck` | Type errors |
 | `npm run validate-guides` | Every library guide parses against the schema, and the evidence rules make no changes |
 
-Deploy: Vercel with `ANTHROPIC_API_KEY` set. `/api/generate` streams for up to 300 s (`maxDuration`).
+Deploy: Vercel with `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` set. `/api/generate` streams for up to 300 s (`maxDuration`).
+
+**Model provider is chosen at run time** (`pickProvider` in `lib/agent.ts`): `LLM_PROVIDER` (`anthropic` | `gemini`) wins if set; otherwise the provider whose key is set, Anthropic first. `GEMINI_MODEL` overrides the Gemini model (default `gemini-flash-latest`). The guide's review note names the provider and model that wrote it.
 
 ## Key decisions
 
@@ -53,7 +55,8 @@ Deploy: Vercel with `ANTHROPIC_API_KEY` set. `/api/generate` streams for up to 3
 2. **"Do you even need your own app?" comes first.** The app parses Composio's public managed-auth list (`docs.composio.dev/toolkits/managed-auth.md`) and shows the result before research begins. It fails open: an `unknown` result is shown instead of an error.
 3. **Research and composition are separate steps.**
    - Stage 1 is Claude (`claude-opus-5-5`) with server-side `web_search` and `web_fetch`. The prompt tells it to find the provider's *own* current docs. It warns against sibling products and legacy pages, which are the main source of errors I saw in prior art, and asks for follow-up searches on gaps.
-   - Stage 2 turns the notes into a schema-validated guide (zod, structured outputs).
+   - On Gemini, stage 1 uses Google Search grounding plus the URL context tool, then a second pass reads the official pages search pointed at, so notes rest on pages read rather than snippets. Only URLs the URL tool retrieved successfully become sources.
+   - Stage 2 turns the notes into a schema-validated guide (zod, structured outputs; on Gemini a JSON schema generated from the same zod type, re-validated with zod).
 4. **Code assigns sources, not the model.** The source list is built from the pages the agent actually fetched. A deterministic validator (`lib/validate.ts`, unit-tested) then does three things:
    - Removes citations to anything not retrieved.
    - Downgrades `sourced` with no surviving source to `inferred`.
