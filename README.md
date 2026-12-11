@@ -47,7 +47,7 @@ npm run dev                  # http://localhost:3000
 
 Deploy: Vercel with `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` set. `/api/generate` streams for up to 300 s (`maxDuration`).
 
-**Model provider is chosen at run time** (`pickProvider` in `lib/agent.ts`): `LLM_PROVIDER` (`anthropic` | `gemini`) wins if set; otherwise the provider whose key is set, Anthropic first. `GEMINI_MODEL` overrides the Gemini model (default `gemini-flash-latest`). The guide's review note names the provider and model that wrote it.
+**Model provider is chosen at run time** (`pickProvider` in `lib/agent.ts`): `LLM_PROVIDER` (`anthropic` | `gemini`) wins if set; otherwise the provider whose key is set, Anthropic first. Gemini runs on the `v1beta` API (where URL context and search grounding live) and tries `GEMINI_MODEL` if set, then `gemini-flash-latest`, then `gemini-2.5-flash`, skipping any model that returns 404. The guide's review note names the provider and model that wrote it.
 
 ## Key decisions
 

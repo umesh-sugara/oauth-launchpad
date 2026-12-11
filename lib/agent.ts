@@ -16,8 +16,17 @@ import {
 import { finalizeEvidence } from "./validate";
 
 export const MODEL = "claude-opus-5-5";
-/** Gemini model; a "-latest" alias so a deploy keeps working as Google rotates versions. */
-export const GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || "gemini-flash-latest";
+/**
+ * Gemini models to try in order: GEMINI_MODEL if set, then the "-latest" alias (keeps a deploy
+ * current as Google rotates versions), then a pinned stable model in case an alias is retired.
+ * A model that returns 404 is skipped.
+ */
+export function geminiModels(env: Env = process.env): string[] {
+  const chain = [env.GEMINI_MODEL?.trim(), "gemini-flash-latest", "gemini-2.5-flash"].filter((m): m is string => !!m);
+  return [...new Set(chain)];
+}
+/** Beta API: URL context, Google Search grounding and the "-latest" aliases live there. */
+const GEMINI_API_VERSION = "v1beta";
 
 export type Provider = "anthropic" | "gemini";
 type Env = Record<string, string | undefined>;
@@ -125,10 +134,11 @@ export async function generateGuide(
   if (provider === "gemini") {
     const apiKey = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
     if (!apiKey) throw new Error("GEMINI_API_KEY is not set.");
-    const ai = new GoogleGenAI({ apiKey });
-    modelLabel = `Gemini (${GEMINI_MODEL})`;
-    research = await researchGemini(input, emit, ai, signal);
-    body = await composeWith(research, input, composio.note, emit, (prompt) => composeGemini(ai, prompt, signal));
+    const ai = new GoogleGenAI({ apiKey, apiVersion: GEMINI_API_VERSION });
+    const gem: GeminiCtx = { ai, models: geminiModels(), used: new Set() };
+    research = await researchGemini(input, emit, gem, signal);
+    body = await composeWith(research, input, composio.note, emit, (prompt) => composeGemini(gem, prompt, signal));
+    modelLabel = `Gemini (${[...gem.used].join(", ")})`;
   } else {
     const anthropic = client ?? new Anthropic();
     modelLabel = `Claude (${MODEL})`;
@@ -345,18 +355,44 @@ async function resolveGroundingUrl(uri: string, signal?: AbortSignal): Promise<s
 
 const GEMINI_READ_CAP = 8;
 
+interface GeminiCtx {
+  ai: GoogleGenAI;
+  /** Remaining models to try; a 404 drops the head for the rest of the run. */
+  models: string[];
+  used: Set<string>;
+}
+
+type GeminiParams = Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">;
+
+async function geminiGenerate(gem: GeminiCtx, params: GeminiParams) {
+  for (;;) {
+    const model = gem.models[0];
+    if (!model) throw new Error("No configured Gemini model is available to this API key.");
+    try {
+      const r = await gem.ai.models.generateContent({ ...params, model });
+      gem.used.add(model);
+      return r;
+    } catch (e) {
+      if ((e as { status?: number }).status === 404 && gem.models.length > 1) {
+        gem.models.shift();
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
 async function researchGemini(
   input: GenerateInput,
   emit: (e: AgentEvent) => void,
-  ai: GoogleGenAI,
+  gem: GeminiCtx,
   signal?: AbortSignal,
 ): Promise<Research> {
   const metas: UrlContextMeta[] = [];
   const announced = new Set<string>();
 
   const run = async (prompt: string, tools: GeminiTool[]) => {
-    const r = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const r = await geminiGenerate(gem, {
       contents: prompt,
       config: { systemInstruction: RESEARCH_SYSTEM_GEMINI, tools, abortSignal: signal },
     });
@@ -436,9 +472,8 @@ export function geminiGuideSchema(): object {
   return guideJsonSchema;
 }
 
-async function composeGemini(ai: GoogleGenAI, prompt: string, signal?: AbortSignal): Promise<GuideBody> {
-  const r = await ai.models.generateContent({
-    model: GEMINI_MODEL,
+async function composeGemini(gem: GeminiCtx, prompt: string, signal?: AbortSignal): Promise<GuideBody> {
+  const r = await geminiGenerate(gem, {
     contents: prompt,
     config: {
       systemInstruction: COMPOSE_SYSTEM,

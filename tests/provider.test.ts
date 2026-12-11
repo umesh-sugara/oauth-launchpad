@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { geminiGuideSchema, geminiSources, isGroundingRedirect, pickProvider } from "../lib/agent";
+import { geminiGuideSchema, geminiModels, geminiSources, isGroundingRedirect, pickProvider } from "../lib/agent";
+
+describe("geminiModels", () => {
+  it("tries GEMINI_MODEL first, then the stable fallback", () => {
+    expect(geminiModels({ GEMINI_MODEL: " gemini-x " })).toEqual(["gemini-x", "gemini-flash-latest", "gemini-2.5-flash"]);
+  });
+  it("defaults to the latest-flash alias, then the stable fallback, without duplicates", () => {
+    expect(geminiModels({})).toEqual(["gemini-flash-latest", "gemini-2.5-flash"]);
+    expect(geminiModels({ GEMINI_MODEL: "gemini-2.5-flash" })).toEqual(["gemini-2.5-flash", "gemini-flash-latest"]);
+  });
+});
 
 describe("geminiGuideSchema", () => {
   const text = JSON.stringify(geminiGuideSchema());
