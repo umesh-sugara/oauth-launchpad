@@ -1,0 +1,87 @@
+{
+ "slug": "github",
+ "kind": "curated",
+ "checked_on": "2026-12-04",
+ "app": "GitHub",
+ "docs_url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app",
+ "use_case": {"capabilities": ["read","write"], "audience": "public"},
+ "composio": {"managed": "yes", "toolkit": "GITHUB", "note": "Composio lists a managed OAuth app for GitHub; register your own when you need your brand on the consent screen, custom scopes or your own rate limits."},
+ "verdict": {
+  "difficulty": "easy",
+  "summary": "Registering takes minutes and GitHub publishes no app review for OAuth Apps or GitHub Apps. The real gate is per customer: organizations with OAuth app access restrictions block unapproved OAuth apps until an org owner approves. The main design choice is OAuth App (broad scopes, simple) versus GitHub App (fine-grained, preferred by GitHub).",
+  "hands_on_time": "30-60 min to register and wire up the flow",
+  "approval_wait": "none published by GitHub for registration; per-organization owner approval depends on each customer's admin",
+  "time_to_production": "Same day for individual users; for customer organizations, as long as their owners take to approve (outside your control)",
+  "evidence": "sourced",
+  "source_ids": [3, 4, 6]
+ },
+ "works_before_approval": [
+  "No GitHub review gate was found in the docs read: after clicking Register application the app can authorize users (sourced: source 3).",
+  "Users on personal accounts can authorize it immediately; access to organization data depends on that organization's OAuth app access restrictions (sourced: source 4).",
+  "In organizations with restrictions on, an unapproved OAuth app cannot reach private org resources or take privileged actions; members can request owner approval (sourced: source 4).",
+  "Access tokens from an OAuth App are long-lived unless you opt into expiring tokens (8 hours, refresh token 6 months unused). The expiry checkbox is enabled by default in the creation form (sourced: sources 1, 2, 3)."
+ ],
+ "scenarios": [
+  {"scenario": "Read-only public data (no scope)", "difficulty": "easy", "approval_wait": "none published", "what_changes": "With no scope the token only gets read-only access to public information; no org approval issue for public data (sourced: sources 4, 5)."},
+  {"scenario": "Read and write repos/issues/PRs as an OAuth App (repo scope)", "difficulty": "easy", "approval_wait": "none from GitHub; org owner approval where restrictions are on", "what_changes": "repo grants full access to public and private repos; there is no read-only repo scope in the table read. Customers see a broad consent and org owners may refuse (sourced: source 5)."},
+  {"scenario": "Same use case as a GitHub App", "difficulty": "moderate", "approval_wait": "none published; org owners install the app on chosen repos", "what_changes": "Fine-grained Read-only / Read & write permissions per resource, installation scoped to chosen repositories, short-lived tokens. More design work (installations, user vs installation tokens) but GitHub says GitHub Apps are generally preferred (sourced: sources 1, 6, 7)."},
+  {"scenario": "Enterprise-level resources", "difficulty": "hard", "approval_wait": "unknown", "what_changes": "Docs say enterprise-level resources require an OAuth app because GitHub Apps cannot yet receive enterprise permissions (sourced: source 1). Enterprise admin approval flow not confirmed."}
+ ],
+ "steps": [
+  {"title": "Choose OAuth App vs GitHub App", "owner": "agent", "detail": "For read+write on user repos, GitHub recommends a GitHub App (fine-grained permissions, installation on chosen repos, scaling rate limits). Pick an OAuth App if you want the simplest flow, act strictly as the user (5,000 req/hour user limit), or need enterprise-level resources.", "time": "15 min", "evidence": "sourced", "source_ids": [1, 7]},
+  {"title": "Choose scopes or permissions", "owner": "agent", "detail": "OAuth App: repo (full public+private repo access incl. issues/PRs) or public_repo for public only; add read:org only if you need org/team membership. GitHub App: set Issues, Pull requests, Contents etc. to Read-only or Read & write. Request the minimum.", "time": "10 min", "evidence": "sourced", "source_ids": [5, 6, 7]},
+  {"title": "Register the app", "owner": "you", "detail": "Signed in: profile picture > Settings > Developer settings > OAuth apps > New OAuth App (or GitHub Apps > New GitHub App; for an org-owned app use Your organizations > Settings first). Fill name, homepage URL, optional description, callback URL; click Register application. An agent can draft all field values, but you must be logged in and click submit.", "time": "10 min", "evidence": "sourced", "source_ids": [3, 6]},
+  {"title": "Set redirect (callback) URLs", "owner": "agent", "detail": "Up to 10 callback URLs. Without wildcard matching, redirect_uri must exactly match a registered callback; loopback redirects may differ in port. Keep wildcard matching off unless unavoidable. GitHub.com will reject redirect URLs containing a fragment starting 2027-02-01.", "time": "10 min", "evidence": "sourced", "source_ids": [2, 3, 7]},
+  {"title": "Configure token expiry", "owner": "agent", "detail": "Leave 'Expire user access tokens' enabled (default for OAuth Apps; recommended for GitHub Apps). Implement refresh: tokens last 8 hours, refresh token 6 months unused, and using a refresh token invalidates the old pair. Store refresh tokens separately and encrypted.", "time": "1-3 hours dev", "evidence": "sourced", "source_ids": [2, 3, 6, 7]},
+  {"title": "Generate client secret and implement web flow", "owner": "you", "detail": "Create the client secret in the app settings page and put it in a secret store (you handle the credential). Agent implements redirect with an unguessable state, code exchange and API calls; verify state on return. Identify users by numeric id, not login.", "time": "1-3 hours", "evidence": "inferred", "source_ids": [2, 7]},
+  {"title": "Handle organization access restrictions", "owner": "provider", "detail": "When a customer's org has OAuth app access restrictions on (default for new orgs), the member can request owner approval and the owner approves. For a GitHub App, the org owner installs it. Build UI telling users to ask their org owner, and re-check accessible orgs with GET /user/installations.", "time": "depends on customer admin; no GitHub SLA published", "evidence": "sourced", "source_ids": [4, 7]},
+  {"title": "Optional: list on GitHub Marketplace", "owner": "you", "detail": "Not needed to let customers authorize the app as far as the docs read show (the docs do not state it is required). Free listings meet general requirements; paid plans need an owning organization, publisher verification and financial onboarding, and the Marketplace Developer Agreement.", "time": "unknown", "evidence": "uncertain", "source_ids": [8]}
+ ],
+ "requirements": [
+  {"item": "Homepage URL and callback URL(s)", "why_it_matters": "Required fields at registration; callback must match redirect_uri exactly unless wildcard is enabled.", "evidence": "sourced", "source_ids": [2, 3]},
+  {"item": "Per-organization owner approval", "why_it_matters": "Customer orgs with restrictions on deny unapproved OAuth apps access to private org resources; this is the main adoption friction for a public app.", "evidence": "sourced", "source_ids": [4]},
+  {"item": "Broad repo scope", "why_it_matters": "OAuth scope repo grants full access to private repos and org-owned resources; scopes do not exceed the user's own permissions. Consent screen is alarming for customers.", "evidence": "sourced", "source_ids": [5]},
+  {"item": "Expiring-token handling", "why_it_matters": "8-hour access tokens and refresh rotation; failed refresh returns bad_refresh_token and requires re-login.", "evidence": "sourced", "source_ids": [2]},
+  {"item": "OAuth App rate limit", "why_it_matters": "OAuth tokens use the user's 5,000 requests/hour limit; GitHub App installation limits scale with repositories and org users.", "evidence": "sourced", "source_ids": [1]},
+  {"item": "Privacy policy / terms for public use", "why_it_matters": "Not stated as required for registering in the pages read; sensible for customers and any Marketplace listing.", "evidence": "uncertain", "source_ids": []}
+ ],
+ "blockers": [
+  {"blocker": "Customer org has OAuth app access restrictions enabled", "how_to_proceed": "Tell the user to request owner approval (or have the owner approve/install). Privileged OAuth apps are an exception to restrictions but that is not an option for third-party apps as far as the docs show.", "source_ids": [4]},
+  {"blocker": "No read-only repo scope for OAuth Apps", "how_to_proceed": "Use a GitHub App with Read-only permissions if customers need least privilege.", "source_ids": [1, 5, 6]},
+  {"blocker": "Enterprise-level resources not supported by GitHub Apps", "how_to_proceed": "Use an OAuth App for enterprise-object access.", "source_ids": [1]}
+ ],
+ "agent_can_do": [
+  "Choose between OAuth App and GitHub App and justify it",
+  "Draft app name, description, homepage and callback URL values",
+  "Pick minimal scopes or permissions",
+  "Check redirect URIs against exact-match, wildcard and fragment rules",
+  "Implement the web flow with state, token refresh and org-access re-checks",
+  "Draft customer-facing instructions for org owners to approve the app"
+ ],
+ "you_must_do": [
+  "Log in to GitHub and click Register application",
+  "Create and securely store the client secret",
+  "Decide the owning account (personal vs organization)",
+  "Accept the Marketplace Developer Agreement and complete verification/payment only if you list on Marketplace",
+  "Customer org owners must approve the app in their own organizations"
+ ],
+ "uncertain": [
+  "Whether any GitHub review or abuse screening delays new public OAuth apps: none was found in the pages read",
+  "Whether Marketplace listing is required for customers to install or authorize: pages read do not say",
+  "Marketplace review duration and listing requirements details (the requirements page returned 404 when fetched)",
+  "Limits on number of tokens per user/app/scope: not found in docs read",
+  "Whether a privacy policy or terms URL is required for public apps",
+  "Enterprise-owned organization approval flow"
+ ],
+ "sources": [
+  {"id": 1, "title": "Differences between GitHub Apps and OAuth apps", "url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps"},
+  {"id": 2, "title": "Authorizing OAuth apps", "url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps"},
+  {"id": 3, "title": "Creating an OAuth app", "url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app"},
+  {"id": 4, "title": "About OAuth app access restrictions", "url": "https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions"},
+  {"id": 5, "title": "Scopes for OAuth apps", "url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps"},
+  {"id": 6, "title": "Registering a GitHub App", "url": "https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app"},
+  {"id": 7, "title": "Best practices for creating an OAuth app", "url": "https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app"},
+  {"id": 8, "title": "About GitHub Marketplace for apps", "url": "https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-github-marketplace-for-apps"}
+ ],
+ "review_note": "Researched by an AI agent reading the official docs listed on 2026-12-04; each source was fetched and read. Not yet hands-on tested."
+}

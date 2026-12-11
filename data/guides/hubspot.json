@@ -1,0 +1,334 @@
+{
+  "slug": "hubspot",
+  "kind": "curated",
+  "checked_on": "2026-12-04",
+  "app": "HubSpot",
+  "docs_url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/create-an-app",
+  "use_case": {
+    "capabilities": [
+      "read",
+      "write"
+    ],
+    "audience": "public"
+  },
+  "composio": {
+    "managed": "yes",
+    "toolkit": "HUBSPOT",
+    "note": "Composio lists a managed OAuth app for HubSpot; register your own when you need your brand on the install screen, custom scopes or your own rate limits."
+  },
+  "verdict": {
+    "difficulty": "moderate",
+    "summary": "You can build and ship a public OAuth app yourself with the HubSpot CLI and a projects-based app, and install it in up to 25 customer accounts with no review. Marketplace listing (needed beyond 25 installs) needs at least 3 active unaffiliated installs, a security questionnaire and an HubSpot review.",
+    "hands_on_time": "Half a day to a day for the app and OAuth backend; 1-3 days more for listing assets",
+    "approval_wait": "None to install in up to 25 accounts. Marketplace: initial review within 10 business days of submission; full feedback loop up to 60 days from feedback shared",
+    "time_to_production": "Immediate for up to 25 accounts once the AUP is signed; roughly 1-3 months to Marketplace listing, mostly collecting 3 real installs and review rounds",
+    "evidence": "sourced",
+    "source_ids": [
+      1,
+      6
+    ]
+  },
+  "works_before_approval": [
+    "Unlisted marketplace-distribution OAuth app installs in any production account via the install URL, capped at 25 accounts (developer test accounts not counted) until listed.",
+    "Until you sign the Acceptable Use Policy (Begin publishing on the Distribution tab), installs are limited to developer test accounts.",
+    "Unlisted apps show a not-reviewed or not-verified banner on the install screen (documented for legacy public apps; likely similar on the new platform).",
+    "Access tokens expire; the legacy guide states 1800 seconds (30 min) and you refresh with the refresh token."
+  ],
+  "scenarios": [
+    {
+      "scenario": "Only your own account (static token private app)",
+      "difficulty": "easy",
+      "approval_wait": "none",
+      "what_changes": "distribution private + static auth: one standard account at a time plus up to 10 developer test accounts; no OAuth backend needed."
+    },
+    {
+      "scenario": "A handful of known customers (private OAuth app with allowlist)",
+      "difficulty": "easy",
+      "approval_wait": "none",
+      "what_changes": "Up to 10 allowlisted production accounts; you add each account in the Distribution tab and copy its install link."
+    },
+    {
+      "scenario": "Up to 25 unknown customers, unlisted (marketplace distribution)",
+      "difficulty": "moderate",
+      "approval_wait": "none",
+      "what_changes": "Any account can install via the install URL after AUP is signed; hard cap of 25 until listed."
+    },
+    {
+      "scenario": "Public, more than 25 customers (Marketplace listed)",
+      "difficulty": "hard",
+      "approval_wait": "Initial review within 10 business days; up to 60 days for the full feedback loop",
+      "what_changes": "Needs 3+ active unaffiliated installs, OAuth-only, security questionnaire, support/privacy/terms URLs, listing copy; install cap then removed."
+    }
+  ],
+  "steps": [
+    {
+      "title": "Get a HubSpot developer account and test account",
+      "owner": "you",
+      "detail": "Sign in or create the developer account, then create a developer test account under Development > Test accounts. Account creation steps were not on the pages read.",
+      "time": "15-30 min",
+      "evidence": "uncertain",
+      "source_ids": [
+        2
+      ]
+    },
+    {
+      "title": "Install and authenticate the HubSpot CLI",
+      "owner": "you",
+      "detail": "npm install -g @hubspot/cli@latest (v7.6.0 or newer), then hs account auth. Authentication is a browser login that issues a personal access key.",
+      "time": "10 min",
+      "evidence": "sourced",
+      "source_ids": [
+        2,
+        4
+      ]
+    },
+    {
+      "title": "Scaffold the app project",
+      "owner": "agent",
+      "detail": "hs project create, choose App, distribution Marketplace, auth OAuth, pick features. Set a unique uid in app-hsmeta.json and do not change it later.",
+      "time": "10 min",
+      "evidence": "sourced",
+      "source_ids": [
+        2
+      ]
+    },
+    {
+      "title": "Configure scopes and redirect URLs",
+      "owner": "agent",
+      "detail": "In app-hsmeta.json set auth.type oauth, distribution marketplace, redirectUrls (HTTPS, 1-20, localhost allowed for testing), requiredScopes (include a crm.objects.contacts.read style scope; add the write scopes for contacts and deals) and put tier-dependent scopes in optionalScopes.",
+      "time": "30 min",
+      "evidence": "sourced",
+      "source_ids": [
+        3,
+        5
+      ]
+    },
+    {
+      "title": "Upload and copy credentials",
+      "owner": "you",
+      "detail": "hs project upload, hs project open, copy client ID and secret from the Auth tab into your OAuth server secrets. Agent can run the upload; the secret handling is yours.",
+      "time": "15 min",
+      "evidence": "sourced",
+      "source_ids": [
+        2
+      ]
+    },
+    {
+      "title": "Build the OAuth backend",
+      "owner": "agent",
+      "detail": "Implement authorize redirect to app.hubspot.com/oauth/authorize, code exchange at the v3 token endpoint, per-portal refresh token storage, and refresh on expiry. Call the uninstall endpoint when removing an account (needed for certification).",
+      "time": "4-8 hours",
+      "evidence": "sourced",
+      "source_ids": [
+        5,
+        7,
+        8
+      ]
+    },
+    {
+      "title": "Sign the AUP and install in a real account",
+      "owner": "you",
+      "detail": "On the Distribution tab click Begin publishing and accept the Acceptable Use Policy (legal acceptance). Then customers install via the install URL; capped at 25 accounts until listed.",
+      "time": "10 min",
+      "evidence": "sourced",
+      "source_ids": [
+        1
+      ]
+    },
+    {
+      "title": "Prepare the Marketplace listing",
+      "owner": "agent",
+      "detail": "Draft listing copy, shared-data table matching scopes, setup guide, support/privacy/terms pages, pricing matching your site, demo video script. Remove unused scopes; no sensitive-data scopes; AI connectors need user-level permissions or HubSpot's MCP server.",
+      "time": "1-3 days",
+      "evidence": "sourced",
+      "source_ids": [
+        6,
+        8
+      ]
+    },
+    {
+      "title": "Submit listing and wait for review",
+      "owner": "provider",
+      "detail": "Submit after 3 active unaffiliated installs (production, activity in last 30 days). Only one app under review at a time. Submitting is done by you; HubSpot Ecosystem Quality reviews.",
+      "time": "10 business days initial; up to 60 days feedback loop",
+      "evidence": "sourced",
+      "source_ids": [
+        6
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "item": "3 active unique installs before listing",
+      "why_it_matters": "Unaffiliated production accounts with successful API/webhook activity in last 30 days; you need real customers before the review.",
+      "evidence": "sourced",
+      "source_ids": [
+        6
+      ]
+    },
+    {
+      "item": "OAuth v3 endpoints and a supported platform version",
+      "why_it_matters": "New listings must use OAuth v3 (/oauth/2026-03/...) and platform v2025.2 or v2026.03; legacy apps and Projects 2023.2/2025.1 are rejected for new listings since Nov 2, 2026.",
+      "evidence": "sourced",
+      "source_ids": [
+        8
+      ]
+    },
+    {
+      "item": "Legacy public apps cannot be created",
+      "why_it_matters": "Since June 23, 2026 new apps must be projects-based on the developer platform.",
+      "evidence": "sourced",
+      "source_ids": [
+        9
+      ]
+    },
+    {
+      "item": "Only scopes actually used; no sensitive data scopes",
+      "why_it_matters": "Unused scopes are rejected; read plus write on an object means sync must be advertised as bi-directional.",
+      "evidence": "sourced",
+      "source_ids": [
+        6
+      ]
+    },
+    {
+      "item": "Security questionnaire on OAuth token storage",
+      "why_it_matters": "Part of certification and recertification; listing also requires live support, privacy, terms and setup-guide URLs.",
+      "evidence": "sourced",
+      "source_ids": [
+        6,
+        8
+      ]
+    },
+    {
+      "item": "Certification (optional badge) needs 60 active installs",
+      "why_it_matters": "Requires 6 months listed, verified domain, demo video, over 95% success rate; separate from basic listing.",
+      "evidence": "sourced",
+      "source_ids": [
+        7
+      ]
+    },
+    {
+      "item": "Installer must hold access to all required scopes",
+      "why_it_matters": "If a required scope is unavailable in the portal (tier or permission) install errors; optional scopes are dropped silently, so check granted scopes in the token.",
+      "evidence": "sourced",
+      "source_ids": [
+        3,
+        5,
+        10
+      ]
+    },
+    {
+      "item": "Rate limit 100 requests per 10 seconds per connected account",
+      "why_it_matters": "Stated in certification requirements; plan batching for contact and deal sync.",
+      "evidence": "sourced",
+      "source_ids": [
+        7
+      ]
+    }
+  ],
+  "blockers": [
+    {
+      "blocker": "25-install cap on unlisted apps",
+      "how_to_proceed": "Get 3 active installs, then apply for listing; cap is removed once listed.",
+      "source_ids": [
+        1
+      ]
+    },
+    {
+      "blocker": "Tier-gated scopes make install fail for some portals",
+      "how_to_proceed": "Put non-core scopes in optionalScopes or conditionallyRequiredScopes; keep requiredScopes to core CRM contacts and deals.",
+      "source_ids": [
+        3,
+        5
+      ]
+    },
+    {
+      "blocker": "Only one app under review at a time; extra submissions auto-rejected",
+      "how_to_proceed": "Submit a single app and wait for the result.",
+      "source_ids": [
+        6
+      ]
+    },
+    {
+      "blocker": "Installer needs Super Admin (legacy docs) or required permissions",
+      "how_to_proceed": "Tell customers the installer needs adequate permissions; Super Admin can install if it fails.",
+      "source_ids": [
+        10,
+        2
+      ]
+    }
+  ],
+  "agent_can_do": [
+    "Scaffold the project and write app-hsmeta.json (scopes, redirect URLs, distribution)",
+    "Write the OAuth backend including token refresh and uninstall call",
+    "Run hs project upload and manage config",
+    "Draft listing copy, shared-data table, setup guide, demo script"
+  ],
+  "you_must_do": [
+    "Create or sign in to the developer account and authenticate the CLI",
+    "Store the client secret securely",
+    "Sign the Acceptable Use Policy",
+    "Find 3 real customer installs",
+    "Submit the Marketplace listing and supply legal URLs and pricing"
+  ],
+  "uncertain": [
+    "Developer account creation steps and any cost were not on the fetched pages",
+    "Access token lifetime on the new v3 endpoints: only the legacy guide says 1800 seconds; refresh token lifetime not stated",
+    "Which specific scopes are classed as sensitive data scopes or tier-gated for contacts and deals",
+    "Whether the not-reviewed banner appears for unlisted new-platform apps (documented for legacy apps)",
+    "Whether the 25 cap counts reinstalls or uninstalled accounts"
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "title": "Manage apps in HubSpot",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/manage-apps-in-hubspot"
+    },
+    {
+      "id": 2,
+      "title": "Create a new app using the CLI",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/create-an-app"
+    },
+    {
+      "id": 3,
+      "title": "App configuration",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/app-configuration"
+    },
+    {
+      "id": 4,
+      "title": "Authentication overview",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/overview"
+    },
+    {
+      "id": 5,
+      "title": "Working with OAuth (developer platform)",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/authentication/oauth/working-with-oauth"
+    },
+    {
+      "id": 6,
+      "title": "App listing requirements in the HubSpot Marketplace",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/list-apps/listing-your-app/app-marketplace-listing-requirements"
+    },
+    {
+      "id": 7,
+      "title": "Certification requirements",
+      "url": "https://developers.hubspot.com/docs/apps/developer-platform/list-apps/apply-for-certification/certification-requirements"
+    },
+    {
+      "id": 8,
+      "title": "App Listing and App Certification Requirement Updates for May 2026",
+      "url": "https://developers.hubspot.com/changelog/app-listing-and-app-certification-requirement-updates-for-may-2026"
+    },
+    {
+      "id": 9,
+      "title": "Legacy public apps",
+      "url": "https://developers.hubspot.com/docs/apps/legacy-apps/public-apps/overview"
+    },
+    {
+      "id": 10,
+      "title": "OAuth quickstart guide (legacy)",
+      "url": "https://developers.hubspot.com/docs/api/oauth-quickstart-guide"
+    }
+  ],
+  "review_note": "Researched by an AI agent reading the official docs listed on 2026-12-04; each source was fetched and read. Not yet hands-on tested."
+}
